@@ -12,6 +12,7 @@ import {
   removeLegacyCodexMcpSearchConfig,
   setTomlFeatureEnabled,
   setTomlPluginEnabled,
+  writeCodexPluginConfig,
 } from '../../src/services/integrations/CodexCliInstaller.js';
 
 describe('Codex hook flag migration notice', () => {
@@ -439,4 +440,86 @@ describe('isCodexCommandAvailable', () => {
     expect(isCodexCommandAvailable('win32', () => '', () => null, command => { probed.push(command); return command === 'codex.cmd'; })).toBe(true);
     expect(probed).toEqual(['C:\\tools\\codex.cmd', 'codex.cmd', 'codex.cmd']);
   });
+});
+
+describe('writeCodexPluginConfig', () => {
+  function withConfig(initial: string, run: (configPath: string) => void): void {
+    const dir = mkdtempSync(join(tmpdir(), 'codex-write-plugin-config-'));
+    try {
+      const configPath = join(dir, 'config.toml');
+      writeFileSync(configPath, initial);
+      run(configPath);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it('preserves explicit [features] hooks = false when preserveDisabledHooks is true', () => {
+    const initial = [
+      '[features]',
+      'hooks = false',
+      '',
+      '[plugins."claude-mem@claude-mem-local"]',
+      'enabled = true',
+      '',
+      '[plugins."claude-mem@thedotmack"]',
+      'enabled = true',
+      '',
+    ].join('\n');
+    withConfig(initial, (configPath) => {
+      expect(writeCodexPluginConfig(true, configPath, { preserveDisabledHooks: true })).toBe(true);
+      const parsed = Bun.TOML.parse(readFileSync(configPath, 'utf8')) as {
+        features?: { hooks?: boolean };
+        plugins?: Record<string, { enabled?: boolean }>;
+      };
+      expect(parsed.features?.hooks).toBe(false);
+      expect(parsed.plugins?.['claude-mem@claude-mem-local']?.enabled).toBe(true);
+      expect(parsed.plugins?.['claude-mem@thedotmack']?.enabled).toBe(false);
+      // Re-running with the same state makes no further changes.
+      expect(writeCodexPluginConfig(true, configPath, { preserveDisabledHooks: true })).toBe(false);
+    });
+  });
+
+  it('enables hooks when preserveDisabledHooks is true and [features] is absent', () => {
+    withConfig('', (configPath) => {
+      expect(writeCodexPluginConfig(true, configPath, { preserveDisabledHooks: true })).toBe(true);
+      const parsed = Bun.TOML.parse(readFileSync(configPath, 'utf8')) as {
+        features?: { hooks?: boolean };
+        plugins?: Record<string, { enabled?: boolean }>;
+      };
+      expect(parsed.features?.hooks).toBe(true);
+      expect(parsed.plugins?.['claude-mem@claude-mem-local']?.enabled).toBe(true);
+    });
+  });
+
+  it('keeps hooks = true when preserveDisabledHooks is true', () => {
+    const initial = '[features]\nhooks = true\n';
+    withConfig(initial, (configPath) => {
+      expect(writeCodexPluginConfig(true, configPath, { preserveDisabledHooks: true })).toBe(true);
+      const parsed = Bun.TOML.parse(readFileSync(configPath, 'utf8')) as {
+        features?: { hooks?: boolean };
+        plugins?: Record<string, { enabled?: boolean }>;
+      };
+      expect(parsed.features?.hooks).toBe(true);
+      expect(parsed.plugins?.['claude-mem@claude-mem-local']?.enabled).toBe(true);
+    });
+  });
+
+  for (const { label, options } of [
+    { label: 'omitted', options: undefined },
+    { label: 'false', options: { preserveDisabledHooks: false } },
+  ]) {
+    it(`enables [features] hooks when preserveDisabledHooks is ${label}`, () => {
+      const initial = '[features]\nhooks = false\n';
+      withConfig(initial, (configPath) => {
+        expect(writeCodexPluginConfig(true, configPath, options)).toBe(true);
+        const parsed = Bun.TOML.parse(readFileSync(configPath, 'utf8')) as {
+          features?: { hooks?: boolean };
+          plugins?: Record<string, { enabled?: boolean }>;
+        };
+        expect(parsed.features?.hooks).toBe(true);
+        expect(parsed.plugins?.['claude-mem@claude-mem-local']?.enabled).toBe(true);
+      });
+    });
+  }
 });

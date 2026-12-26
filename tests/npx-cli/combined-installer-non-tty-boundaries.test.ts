@@ -89,6 +89,7 @@ let httpCalls = 0;
 let allowInstall = false;
 let codexCommandAvailable = true;
 let codexInstallCalls = 0;
+let codexInstallOptions: unknown[] = [];
 let antigravityInstallCalls = 0;
 let codexAvailabilityChecks = 0;
 const lines: string[] = [];
@@ -117,8 +118,9 @@ mock.module('../../src/services/integrations/CodexCliInstaller.js', () => ({
     codexAvailabilityChecks++;
     return codexCommandAvailable;
   },
-  installCodexCli: async () => {
+  installCodexCli: async (_marketplaceRoot?: string, options?: unknown) => {
     codexInstallCalls++;
+    codexInstallOptions.push(options);
     return 0;
   },
 }));
@@ -223,7 +225,7 @@ beforeEach(() => {
   bootstrapCalls = 0; keyPersistenceCalls = 0; taskBoundaryCalls = 0;
   runtimeTaskCalls = 0; integrationCalls = 0; httpCalls = 0;
   allowInstall = false;
-  codexCommandAvailable = true; codexInstallCalls = 0;
+  codexCommandAvailable = true; codexInstallCalls = 0; codexInstallOptions = [];
   antigravityInstallCalls = 0; codexAvailabilityChecks = 0;
 });
 afterAll(() => {
@@ -387,9 +389,13 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
     writeFileSync(join(codexHome, 'config.toml'), content);
   }
 
-  function writeAntigravityManifest(content: string): void {
+  function writeAntigravityManifest(content: string, withManagedHooks = true): void {
     mkdirSync(antigravityPluginDir, { recursive: true });
     writeFileSync(antigravityManifestPath, content);
+    if (withManagedHooks) {
+      const hooks = antigravityInstaller.buildAntigravityHooksConfig('/usr/local/bin/bun', '/path/to/hook-service.cjs');
+      writeFileSync(join(antigravityPluginDir, 'hooks.json'), JSON.stringify(hooks, null, 2));
+    }
   }
 
   function readAgentsLine(): string | undefined {
@@ -414,6 +420,7 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
       expect(readAgentsLine()).toBe('  Agents:      claude-code, codex-cli, antigravity');
       expect(codexAvailabilityChecks).toBe(1);
       expect(codexInstallCalls).toBe(1);
+      expect(codexInstallOptions).toEqual([{ preserveDisabledHooks: true }]);
       expect(antigravityInstallCalls).toBe(1);
       expect(lines.join('\n')).toContain('claude-mem updated successfully!');
       expect(readFileSync(statePath, 'utf8')).toBe(state);
@@ -431,6 +438,7 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
       expect(readAgentsLine()).toBe('  Agents:      claude-code, codex-cli');
       expect(codexAvailabilityChecks).toBe(1);
       expect(codexInstallCalls).toBe(1);
+      expect(codexInstallOptions).toEqual([{ preserveDisabledHooks: true }]);
       expect(antigravityInstallCalls).toBe(0);
       expect(readFileSync(statePath, 'utf8')).toBe(state);
     } finally {
@@ -529,6 +537,8 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
     const realDir = join(linkSpace, 'real-plugin');
     mkdirSync(realDir, { recursive: true });
     writeFileSync(join(realDir, 'plugin.json'), JSON.stringify(ownedManifest));
+    const hooks = antigravityInstaller.buildAntigravityHooksConfig('/usr/local/bin/bun', '/path/to/hook-service.cjs');
+    writeFileSync(join(realDir, 'hooks.json'), JSON.stringify(hooks, null, 2));
     mkdirSync(join(geminiHome, 'config', 'plugins'), { recursive: true });
     symlinkSync(realDir, antigravityPluginDir, 'dir');
     try {
@@ -550,7 +560,9 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
       const target = join(linkSpace, 'target');
       writeFileSync(target, component === 'plugin.json' ? JSON.stringify(ownedManifest) : 'external');
       mkdirSync(join(antigravityPluginDir, 'rules'), { recursive: true });
-      if (component !== 'plugin.json') writeAntigravityManifest(JSON.stringify(ownedManifest));
+      if (component !== 'plugin.json') {
+        writeAntigravityManifest(JSON.stringify(ownedManifest), component !== 'hooks.json');
+      }
       symlinkSync(target, join(antigravityPluginDir, component), 'file');
       try {
         await runInstallCommand({ update: true });
@@ -584,6 +596,22 @@ describe('non-TTY update with Codex and Antigravity copies', () => {
       }
     });
   }
+  it('skips an uninstalled Antigravity remnant without managed hooks or MCP', async () => {
+    allowInstall = true;
+    const state = setupMarketplaceAndState(null);
+    writeAntigravityManifest(JSON.stringify(ownedManifest), false);
+    mkdirSync(join(antigravityPluginDir, 'rules'), { recursive: true });
+    writeFileSync(join(antigravityPluginDir, 'rules', 'custom.md'), '# custom rule\n');
+    try {
+      await runInstallCommand({ update: true });
+      expect(readAgentsLine()).toBe('  Agents:      claude-code');
+      expect(antigravityInstallCalls).toBe(0);
+      expect(lines.join('\n')).toContain('claude-mem updated successfully!');
+      expect(readFileSync(statePath, 'utf8')).toBe(state);
+    } finally {
+      cleanupCopies();
+    }
+  });
 });
 
 }

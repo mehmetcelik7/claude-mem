@@ -577,9 +577,9 @@ function antigravityMcpEntry(mcpServer: string) {
   return { ...buildMcpServerEntry(mcpServer), env: { CLAUDE_MEM_PLATFORM_SOURCE: 'antigravity-cli' } };
 }
 type AntigravityMcpEntry = ReturnType<typeof antigravityMcpEntry>;
-function isManagedMcp(entry: unknown, native = false): boolean {
+function isManagedMcp(entry: unknown, native = false, pluginDir = PLUGIN_DIR): boolean {
   if (!entry) return false;
-  const receipt = path.join(PLUGIN_DIR, MCP_RECEIPT);
+  const receipt = path.join(pluginDir, MCP_RECEIPT);
   if (native && existsSync(receipt)) {
     const saved = parseJsonWithBom<{ command: string; args: string[] }>(readFileSync(receipt, 'utf8'));
     return isDeepStrictEqual(entry, saved);
@@ -650,7 +650,14 @@ export function hasInstalledAntigravityPlugin(manifestPath = PLUGIN_MANIFEST): b
     const parsed = parseJsonWithBom<unknown>(readFileSync(manifestPath, 'utf-8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
     const { version: _installedVersion, ...manifest } = parsed as Record<string, unknown>;
-    return isDeepStrictEqual(manifest, MANIFEST);
+    if (!isDeepStrictEqual(manifest, MANIFEST)) return false;
+    const hooksPath = path.join(pluginDir, 'hooks.json');
+    const mcpPath = path.join(pluginDir, 'mcp_config.json');
+    const hasManagedHooks = existsSync(hooksPath)
+      && removeClaudeMemHooks(readAntigravityHooksConfig(hooksPath)).removed > 0;
+    const mcpConfig = readMcpConfigTolerantly(mcpPath);
+    const hasManagedMcp = isManagedMcp(mcpConfig.mcpServers?.[HOOK_NAME], true, pluginDir);
+    return hasManagedHooks || hasManagedMcp;
   } catch {
     return false;
   }

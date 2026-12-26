@@ -376,7 +376,12 @@ export async function resolveClaudeAutoMemoryChoice(
   return choice;
 }
 
-export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?: string): TaskDescriptor | null {
+export function makeIDETask(
+  ideId: string,
+  summary: InstallSummary,
+  dshProfile?: string,
+  options?: { update?: boolean },
+): TaskDescriptor | null {
   const recordFailure = (label: string, output: string) => {
     // Route every per-IDE failure through the central decision point. A single
     // IDE failure is FAIL_LOUD_PER_IDE (partial install); the summary headline
@@ -776,7 +781,8 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
           message('Loading Codex CLI installer…');
           const { installCodexCli } = await import('../../services/integrations/CodexCliInstaller.js');
           message('Registering native Codex hooks…');
-          const { result, output } = await bufferConsole(() => installCodexCli(marketplaceDirectory()));
+          const codexOptions = options?.update ? { preserveDisabledHooks: true } : undefined;
+          const { result, output } = await bufferConsole(() => installCodexCli(marketplaceDirectory(), codexOptions));
           if (result !== 0) {
             recordFailure('Codex CLI: integration setup failed', output);
             return `Codex CLI: integration setup failed ${styleText('red', 'FAIL')}`;
@@ -843,10 +849,15 @@ export function makeIDETask(ideId: string, summary: InstallSummary, dshProfile?:
   }
 }
 
-async function setupIDEs(selectedIDEs: string[], summary: InstallSummary, dshProfile?: string): Promise<string[]> {
+async function setupIDEs(
+  selectedIDEs: string[],
+  summary: InstallSummary,
+  dshProfile?: string,
+  options?: { update?: boolean },
+): Promise<string[]> {
   const tasks: TaskDescriptor[] = [];
   for (const ideId of selectedIDEs) {
-    const taskDescriptor = makeIDETask(ideId, summary, dshProfile);
+    const taskDescriptor = makeIDETask(ideId, summary, dshProfile, options);
     if (taskDescriptor) tasks.push(taskDescriptor);
   }
 
@@ -3799,7 +3810,7 @@ async function runInstallCommandInner(options: InstallOptions, summary: InstallS
     options.model = browserModelChoice(resumedState.install.selection, resumedState.install.catalog, options.model);
   }
 
-  const failedIDEs = browserSetup ? [] : await setupIDEs(selectedIDEs, summary, options.dshProfile);
+  const failedIDEs = browserSetup ? [] : await setupIDEs(selectedIDEs, summary, options.dshProfile, { update: options.update });
 
   // Optionally disable Claude Code's built-in auto-memory (CLAUDE_CODE_DISABLE_AUTO_MEMORY=1)
   // when the user explicitly opts in, either through the interactive prompt or
